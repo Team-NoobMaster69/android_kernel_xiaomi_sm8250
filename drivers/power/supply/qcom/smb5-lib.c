@@ -3216,6 +3216,14 @@ int smblib_set_prop_battery_input_suspend(struct smb_charger *chg,
 		return rc;
 	}
 
+	/* disable charging, so that the input powers the system instead */
+	rc = vote(chg->chg_disable_votable, USER_VOTER, (bool)val->intval, 0);
+	if (rc < 0) {
+		smblib_err(chg, "Couldn't vote to %s charging rc=%d\n",
+			(bool)val->intval ? "disable" : "enable", rc);
+		return rc;
+	}
+
 	power_supply_changed(chg->batt_psy);
 	return rc;
 }
