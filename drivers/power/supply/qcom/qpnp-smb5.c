@@ -3046,9 +3046,25 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 	int rc = 0;
 
 	switch (psp) {
-	case POWER_SUPPLY_PROP_STATUS:
+	case POWER_SUPPLY_PROP_STATUS: {
+		union power_supply_propval usb_online;
+
 		rc = smblib_get_prop_batt_status(chg, val);
+		if (rc < 0 || val->intval != POWER_SUPPLY_STATUS_CHARGING)
+			break;
+
+		/*
+		 * USB can power the system while the battery is paused.
+		 *
+		 * The FV vote callback reads this property with the FCC
+		 * votable already locked, so don't lock it again here.
+		 */
+		if (get_client_vote_locked(chg->fcc_votable, USER_VOTER) == 0 &&
+		    !smblib_get_prop_usb_online(chg, &usb_online) &&
+		    usb_online.intval)
+			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
 		break;
+	}
 	case POWER_SUPPLY_PROP_HEALTH:
 		rc = smblib_get_prop_batt_health(chg, val);
 		break;
