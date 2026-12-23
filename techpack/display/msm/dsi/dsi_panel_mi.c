@@ -45,13 +45,14 @@ static void panelon_dimming_enable_delayed_work(struct work_struct *work)
 				struct dsi_panel_mi_cfg, dimming_enable_delayed_work.work);
 	struct dsi_panel *dsi_panel = mi_cfg->dsi_panel;
 
+	/*
+	 * Leaving HBM turns dimming on again and requests this work with the
+	 * next backlight update, so there is no need to poll for it here.
+	 */
 	if (dsi_panel && !mi_cfg->hbm_enabled)
 		dsi_panel_set_disp_param(dsi_panel, DISPPARAM_DIMMING);
-	else {
-		DSI_INFO("hbm_enabled(%d), delay of dimming on\n", mi_cfg->hbm_enabled);
-		schedule_delayed_work(&mi_cfg->dimming_enable_delayed_work,
-			msecs_to_jiffies(mi_cfg->panel_on_dimming_delay));
-	}
+	else
+		DSI_INFO("hbm_enabled(%d), skip dimming on\n", mi_cfg->hbm_enabled);
 }
 
 static void panelon_cabc_delayed_work(struct work_struct *work)
