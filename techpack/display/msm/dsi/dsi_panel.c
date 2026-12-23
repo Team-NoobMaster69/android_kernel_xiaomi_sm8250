@@ -4846,6 +4846,11 @@ exit:
 	mutex_unlock(&panel->panel_lock);
 	display_utc_time_marker("DSI_CMD_SET_NOLP");
 
+	/* The LP1/LP2 and NOLP commands leave HBM, so enter it again. */
+	if (!rc && panel->hbm_mode && dsi_panel_hbm_update_needed(panel) &&
+	    dsi_panel_apply_hbm_mode(panel))
+		DSI_ERR("[%s] failed to restore HBM after NOLP\n", panel->name);
+
 	return rc;
 }
 
@@ -5276,7 +5281,7 @@ int dsi_panel_enable(struct dsi_panel *panel)
 	mutex_unlock(&panel->panel_lock);
 	display_utc_time_marker("DSI_CMD_SET_ON");
 
-	if (!rc && panel->panel_initialized && panel->hbm_mode)
+	if (!rc && panel->hbm_mode && dsi_panel_hbm_update_needed(panel))
 		rc = dsi_panel_apply_hbm_mode(panel);
 	return rc;
 }
@@ -5560,23 +5565,55 @@ error:
 	return rc;
 }
 
+/*
+ * While HBM is on, 0x51 only covers the range above the normal maximum, so the
+ * panel cannot be dimmed below it. Use HBM just for the top of the brightness
+ * range, leaving it at a lower level than the one that enters it.
+ */
+static bool dsi_panel_hbm_wanted(struct dsi_panel *panel)
+{
+	u32 max = panel->bl_config.bl_max_level;
+	u32 margin = panel->mi_cfg.hbm_enabled ? max / 16 : max / 64;
+
+	return panel->hbm_mode && panel->bl_config.bl_level &&
+	       panel->bl_config.bl_level >= max - margin;
+}
+
+bool dsi_panel_hbm_update_needed(struct dsi_panel *panel)
+{
+	return panel->panel_initialized && panel->mi_cfg.mi_feature_enabled &&
+	       !panel->mi_cfg.in_aod &&
+	       dsi_panel_hbm_wanted(panel) != panel->mi_cfg.hbm_enabled;
+}
+
 int dsi_panel_apply_hbm_mode(struct dsi_panel *panel)
 {
+	bool enable;
 	int rc;
 
 	if (!panel)
 		return -EINVAL;
 
+	enable = dsi_panel_hbm_wanted(panel);
+
 	/* Keep thermal limits, FOD arbitration and Xiaomi HBM state together. */
-	rc = dsi_panel_set_disp_param(panel, panel->hbm_mode ?
+	rc = dsi_panel_set_disp_param(panel, enable ?
 			DISPPARAM_HBM_ON : DISPPARAM_HBM_OFF);
-	if (rc || !panel->hbm_mode || !panel->mi_cfg.hbm_51_ctrl_flag ||
-	    !panel->mi_cfg.hbm_brightness || panel->mi_cfg.thermal_hbm_disabled ||
-	    panel->mi_cfg.fod_hbm_enabled || panel->mi_cfg.fod_backlight_flag ||
-	    panel->mi_cfg.in_aod || !panel->bl_config.bl_level)
+	if (rc || panel->mi_cfg.fod_hbm_enabled ||
+	    panel->mi_cfg.fod_backlight_flag || panel->mi_cfg.in_aod ||
+	    !panel->bl_config.bl_level)
 		return rc;
 
-	/* Restore the panel level after HBM-on commands that write DBV zero. */
-	return dsi_panel_set_backlight(panel,
+	if (enable && (!panel->mi_cfg.hbm_51_ctrl_flag ||
+		       !panel->mi_cfg.hbm_brightness ||
+		       panel->mi_cfg.thermal_hbm_disabled))
+		return rc;
+
+	/* HBM-on commands may write DBV zero, and HBM-off ones a fixed level. */
+	mutex_lock(&panel->panel_lock);
+	rc = dsi_panel_set_backlight(panel,
 			min(panel->bl_config.bl_level, panel->bl_config.bl_max_level));
+	mutex_unlock(&panel->panel_lock);
+
+	return rc;
 }
