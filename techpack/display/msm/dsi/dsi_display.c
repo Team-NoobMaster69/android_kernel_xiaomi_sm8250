@@ -201,6 +201,23 @@ void dsi_rect_intersect(const struct dsi_rect *r1,
 	}
 }
 
+static int dsi_display_apply_hbm_mode(struct dsi_display *display)
+{
+	int rc, clk_rc;
+
+	rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+			DSI_CORE_CLK, DSI_CLK_ON);
+	if (rc)
+		return rc;
+
+	rc = dsi_panel_apply_hbm_mode(display->panel);
+
+	clk_rc = dsi_display_clk_ctrl(display->dsi_clk_handle,
+			DSI_CORE_CLK, DSI_CLK_OFF);
+
+	return rc ? rc : clk_rc;
+}
+
 int dsi_display_set_backlight(struct drm_connector *connector,
 		void *display, u32 bl_lvl)
 {
@@ -254,6 +271,12 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 
 error:
 	mutex_unlock(&panel->panel_lock);
+
+	/* HBM is only used at the top of the range, so it follows the level. */
+	if (!rc && panel->hbm_mode && dsi_panel_hbm_update_needed(panel) &&
+	    dsi_display_apply_hbm_mode(dsi_display))
+		DSI_ERR("[%s] failed to update HBM\n", dsi_display->name);
+
 	return rc;
 }
 
@@ -5463,8 +5486,7 @@ static ssize_t sysfs_hbm_write(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct dsi_display *display = dev_get_drvdata(dev);
-	int ret, clk_ret, hbm_mode;
-	u32 bl_level;
+	int ret, hbm_mode;
 
 	if (!display || !display->panel)
 		return -ENODEV;
@@ -5476,26 +5498,9 @@ static ssize_t sysfs_hbm_write(struct device *dev,
 		return -EINVAL;
 
 	mutex_lock(&display->display_lock);
-	bl_level = display->panel->bl_config.bl_level;
 	display->panel->hbm_mode = hbm_mode;
-	if (!dsi_panel_initialized(display->panel))
-		goto unlock;
-
-	ret = dsi_display_clk_ctrl(display->dsi_clk_handle,
-			DSI_CORE_CLK, DSI_CLK_ON);
-	if (ret)
-		goto unlock;
-
-	ret = dsi_panel_apply_hbm_mode(display->panel);
-	/* Some panels encode a fixed brightness in their HBM-off command. */
-	if (!ret && !hbm_mode && !display->panel->mi_cfg.fod_hbm_enabled)
-		ret = dsi_panel_set_backlight(display->panel, bl_level);
-
-	clk_ret = dsi_display_clk_ctrl(display->dsi_clk_handle,
-			DSI_CORE_CLK, DSI_CLK_OFF);
-	if (!ret)
-		ret = clk_ret;
-unlock:
+	if (dsi_panel_hbm_update_needed(display->panel))
+		ret = dsi_display_apply_hbm_mode(display);
 	mutex_unlock(&display->display_lock);
 	return ret ? ret : count;
 }
