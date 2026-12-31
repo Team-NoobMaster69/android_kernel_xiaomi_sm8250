@@ -882,11 +882,7 @@ static int fie_cpuhp_up(unsigned int cpu)
 	int ret;
 
 	/* Detect AMU capabilities at runtime */
-#ifdef CONFIG_ARM64_AMU_EXTN
-	has_amu = this_cpu_has_cap(ARM64_HAS_AMU_EXTN);
-#else
-	has_amu = false;
-#endif
+	has_amu = cpu_has_amu_feat(cpu);
 	per_cpu(cpu_has_amu, cpu) = has_amu;
 	per_cpu(cpu_has_amu_const, cpu) = has_amu;
 	per_cpu(fie_cpu_ready, cpu) = false;
