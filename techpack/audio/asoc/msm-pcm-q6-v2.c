@@ -40,6 +40,12 @@
 #define DRV_NAME "msm-pcm-q6-v2"
 #define TIMEOUT_MS	1000
 
+/*
+ * Time to wait for the DSP to consume or fill a buffer. No data moves while the
+ * stream is being routed to another device, which can take around 200 ms.
+ */
+#define PCM_WAIT_TIME_MS	10000
+
 enum stream_state {
 	IDLE = 0,
 	STOPPED,
@@ -776,6 +782,7 @@ static int msm_pcm_open(struct snd_pcm_substream *substream)
 	prtd->set_channel_map = false;
 	prtd->reset_event = false;
 	runtime->private_data = prtd;
+	substream->wait_time = PCM_WAIT_TIME_MS;
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
 		msm_adsp_init_mixer_ctl_pp_event_queue(soc_prtd);
